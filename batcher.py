@@ -88,8 +88,22 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=7700)
     parser.add_argument('--upgradeable', action='store_true')
     parser.add_argument('--takeover-fd', type=int, default=None)
+    parser.add_argument('--spool-dir', default=None)
+    parser.add_argument('--spool-samples', type=int, default=32768)
     args = parser.parse_args()
-    if args.upgradeable or args.takeover_fd is not None:
+    if args.spool_dir is not None:
+        if args.upgradeable or args.takeover_fd is not None:
+            parser.error('--spool-dir cannot be combined with --upgradeable')
+        if not 64 <= args.spool_samples <= 32768:
+            parser.error('--spool-samples must be between 64 and 32768')
+        import spool_service
+
+        try:
+            spool_service.run_spool(
+                args.spool_dir, args.spool_samples, args.port)
+        except spool_service.SpoolError as error:
+            parser.exit(1, f'{parser.prog}: error: {error}\n')
+    elif args.upgradeable or args.takeover_fd is not None:
         import upgrade
 
         if args.takeover_fd is not None:

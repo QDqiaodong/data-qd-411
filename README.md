@@ -10,6 +10,61 @@ python3 -B demo.py
 python3 -B batcher.py --port 7700
 ```
 
+## Shared spool mode
+
+`--spool-dir DIR` adds a durable, ordered spool next to the original
+protocol, so a standalone QC consumer and an archive consumer can each take
+every completed batch independently:
+
+```sh
+python3 -B batcher.py --spool-dir /var/lib/batcher --spool-samples 32768 --port 0
+# {"port": 41297}
+```
+
+`--spool-samples Q` is an integer in 64–32768 (default 32768). It is the
+sample-credit budget and must be the same on every restart. A directory is
+owned by exactly one service process; a second process on the same directory
+refuses to start. `--port 0` prints `{"port": <actual>}` on the first stdout
+line. Loopback TCP, the 2048-byte request-line limit and the original
+`offer`/`flush`/`resize` replies are unchanged, and `--upgradeable` keeps its
+own behaviour.
+
+Every non-empty batch that completes (full, or released by a non-empty
+`flush`) enters one global ticket order numbered from 1. Two consumers,
+`qc` and `archive`, pull from and confirm that order:
+
+```json
+{"op": "pull", "consumer": "qc", "limit": 16}
+{"items": [{"ticket": 1, "batch": 1, "generation": 0, "samples": [1, 2, 3]}]}
+
+{"op": "ack", "consumer": "qc", "through": 1}
+{"acked": 1}
+```
+
+`pull` returns up to `limit` (1–16) unconfirmed items, oldest ticket first,
+from the consumer's confirmed position; an empty list means nothing is owed.
+`ack` confirms that consumer's prefix through ticket `through` and returns
+its current confirmed position; re-reporting at or behind the position does
+not advance it. A *new* confirmation must lie within what the same TCP
+connection has already pulled, otherwise the reply is
+`{"error": "not_pulled"}`. Other malformed `pull`/`ack` arguments return
+`{"error": "invalid_request"}`.
+
+A retained batch keeps its credits until *both* consumers have confirmed it.
+Each open partial batch reserves its bound whole-batch size, so 64-sample
+batches fill a Q=32768 budget with 512 retained batches. A retained batch or
+an open partial batch also occupies one of 512 slots. When a new batch would
+exceed either limit the reply is `{"error": "spool_full"}` and neither the
+sample nor the connection's batch counter advances. A batch already open
+keeps filling, or `flush`es early (returning the unused credits) even when
+the spool is now full; an empty `flush` still returns a null completion.
+Disconnecting returns only that connection's partial-batch reservation.
+
+Confirmed positions, ticket numbers, the policy, and every batch still owed
+to either consumer survive a forced kill and a restart on the same directory.
+Open partial batches belong to their original TCP connection and are never
+carried across a restart.
+
 ## Upgradeable mode
 
 Pass `--upgradeable` to keep serving the same JSON-line protocol while the
