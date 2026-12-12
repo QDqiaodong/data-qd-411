@@ -86,5 +86,16 @@ class Server(socketserver.ThreadingTCPServer):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=7700)
-    with Server(parser.parse_args().port) as server:
-        server.serve_forever()
+    parser.add_argument('--upgradeable', action='store_true')
+    parser.add_argument('--takeover-fd', type=int, default=None)
+    args = parser.parse_args()
+    if args.upgradeable or args.takeover_fd is not None:
+        import upgrade
+
+        if args.takeover_fd is not None:
+            upgrade.take_over(args.takeover_fd)
+        else:
+            upgrade.run_upgradeable(args.port)
+    else:
+        with Server(args.port) as server:
+            server.serve_forever()
